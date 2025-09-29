@@ -1,0 +1,31 @@
+[package]
+name = "sdl2-keyboard-types"
+version = "0.1.0"
+edition = "2021"
+authors = ["troidem <mxmgorin@gmail.com>"]
+description = "Provides translation between sdl2 events and keyboard-types crate"
+readme = "README.md"
+license = "MIT"
+repository = "https://github.com/mxmgorin/sdl2-keyboard-types"
+keywords = ["keyboard", "input", "event", "sdl2"]
+
+[dependencies]
+sdl2 = { version = "0.38.0", default-features = false }
+keyboard-types = "0.8.1"
+
+[features]
+default = []
+# Forward sdl2 features
+gfx = ["sdl2/gfx"]
+image = ["sdl2/image"]
+mixer = ["sdl2/mixer"]
+ttf = ["sdl2/ttf"]
+raw-window-handle = ["sdl2/raw-window-handle"]
+unsafe_textures = ["sdl2/unsafe_textures"]
+use-bindgen = ["sdl2/use-bindgen"]
+use-vcpkg = ["sdl2/use-vcpkg"]
+use-pkgconfig = ["sdl2/use-pkgconfig"]
+static-link = ["sdl2/static-link"]
+use_mac_framework = ["sdl2/use_mac_framework"]
+use_ios_framework = ["sdl2/use_ios_framework"]
+bundled = ["sdl2/bundled"]
