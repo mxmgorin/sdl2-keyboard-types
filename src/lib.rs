@@ -1,9 +1,67 @@
-pub use sdl2;
+//! Translation between [`sdl2`] keyboard input and the standardized
+//! [`keyboard_types`] representation used by Servo, druid, blitz, and other
+//! Rust UI projects.
+//!
+//! The crate is pure glue — three stateless functions:
+//!
+//! | Function           | SDL2 input        | `keyboard_types` output      | Meaning                                     |
+//! | ------------------ | ----------------- | ---------------------------- | ------------------------------------------- |
+//! | [`into_code`]      | [`Scancode`]      | [`keyboard_types::Code`]      | Physical key position (layout-independent)  |
+//! | [`into_key`]       | [`Keycode`]       | [`keyboard_types::Key`]       | Logical key value                           |
+//! | [`into_modifiers`] | [`Mod`]           | [`keyboard_types::Modifiers`] | Active modifier flags                       |
+//!
+//! Both [`sdl2`] and [`keyboard_types`] are re-exported from the crate root, so
+//! a dependency on this crate alone is enough to name their types. All of
+//! `rust-sdl2`'s build features (`bundled`, `static-link`, `image`, `ttf`, …)
+//! are forwarded.
+//!
+//! # Example
+//!
+//! Assemble a [`keyboard_types::KeyboardEvent`] from an SDL2 event:
+//!
+//! ```no_run
+//! use sdl2_keyboard_types::{into_code, into_key, into_modifiers};
+//! use sdl2_keyboard_types::keyboard_types::{KeyState, KeyboardEvent, Location};
+//! use sdl2_keyboard_types::sdl2::event::Event;
+//!
+//! # fn handle(event: Event) {
+//! if let Event::KeyDown { keycode, scancode, keymod, repeat, .. } = event {
+//!     let event = KeyboardEvent {
+//!         state: KeyState::Down,
+//!         key: keycode.map(into_key).unwrap_or_default(),
+//!         code: scancode.map(into_code).unwrap_or_default(),
+//!         location: Location::Standard,
+//!         modifiers: into_modifiers(keymod),
+//!         repeat,
+//!         is_composing: false,
+//!     };
+//! }
+//! # }
+//! ```
+//!
+//! # Text input
+//!
+//! [`into_key`] returns **bare, lowercase** [`Key::Character`] values and does
+//! not apply Shift or any other modifier. For actual typed text (uppercase,
+//! symbols, IME/composed input) use SDL2's text-input events rather than
+//! deriving characters from this mapping.
+//!
+//! [`Key::Character`]: keyboard_types::Key::Character
+
 pub use keyboard_types;
+pub use sdl2;
 
 use sdl2::keyboard::{Keycode, Mod, Scancode};
 
-/// Translates Sdl2 scancode to keyboard types Code (physical key mapping)
+/// Translates SDL2 keyboard [`Mod`] flags into [`keyboard_types::Modifiers`].
+///
+/// Left and right variants of each modifier collapse into a single flag, e.g.
+/// both `Mod::LCTRLMOD` and `Mod::RCTRLMOD` map to [`Modifiers::CONTROL`].
+/// `Mod::LGUIMOD` / `Mod::RGUIMOD` (the OS / "Super" / Command key) map to
+/// [`Modifiers::META`]. Lock states (Caps/Num/Mode) are not represented.
+///
+/// [`Modifiers::CONTROL`]: keyboard_types::Modifiers::CONTROL
+/// [`Modifiers::META`]: keyboard_types::Modifiers::META
 pub fn into_modifiers(m: Mod) -> keyboard_types::Modifiers {
     use keyboard_types::Modifiers;
     let mut mods = Modifiers::empty();
@@ -23,7 +81,17 @@ pub fn into_modifiers(m: Mod) -> keyboard_types::Modifiers {
     mods
 }
 
-/// Translates  Sdl2 scancode to keyboard types Code (physical key mapping)
+/// Translates an SDL2 [`Scancode`] into a [`keyboard_types::Code`].
+///
+/// A scancode identifies the *physical* position of a key, independent of the
+/// active keyboard layout — the key in the QWERTY `A` position maps to
+/// [`Code::KeyA`] regardless of what character it produces.
+///
+/// Scancodes without a `keyboard_types` equivalent map to [`Code::Unidentified`]
+/// rather than panicking.
+///
+/// [`Code::KeyA`]: keyboard_types::Code::KeyA
+/// [`Code::Unidentified`]: keyboard_types::Code::Unidentified
 pub fn into_code(sc: Scancode) -> keyboard_types::Code {
     use keyboard_types::Code;
     match sc {
@@ -145,7 +213,26 @@ pub fn into_code(sc: Scancode) -> keyboard_types::Code {
     }
 }
 
-/// Translates Sdl2 Keycode to keyboard_types Key (logical meaning)
+/// Translates an SDL2 [`Keycode`] into a [`keyboard_types::Key`].
+///
+/// A keycode carries the *logical* meaning of a key after the OS keyboard
+/// layout is applied. Printable keys become [`Key::Character`]; named keys such
+/// as Enter or the arrows become [`Key::Named`].
+///
+/// [`Key::Character`] values are emitted **bare and lowercase** (e.g. `a`, `1`,
+/// `-`) without applying Shift or any other modifier — `Shift` + `a` still maps
+/// to `"a"`. For actual typed text (uppercase, symbols, IME/composed input)
+/// rely on SDL2's text-input events rather than this mapping.
+///
+/// Left/right modifier keys collapse to a single named value (both `LCtrl` and
+/// `RCtrl` map to [`NamedKey::Control`]). Keycodes without a `keyboard_types`
+/// equivalent map to `Key::Named(`[`NamedKey::Unidentified`]`)` rather than
+/// panicking.
+///
+/// [`Key::Character`]: keyboard_types::Key::Character
+/// [`Key::Named`]: keyboard_types::Key::Named
+/// [`NamedKey::Control`]: keyboard_types::NamedKey::Control
+/// [`NamedKey::Unidentified`]: keyboard_types::NamedKey::Unidentified
 pub fn into_key(kc: Keycode) -> keyboard_types::Key {
     use keyboard_types::Key;
     use keyboard_types::NamedKey;
@@ -262,6 +349,97 @@ pub fn into_key(kc: Keycode) -> keyboard_types::Key {
         Keycode::RAlt => Key::Named(NamedKey::Alt),
         Keycode::RGui => Key::Named(NamedKey::Meta),
 
-        _ => unimplemented!("{kc:?}"),
+        _ => Key::Named(NamedKey::Unidentified),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use keyboard_types::{Code, Key, Modifiers, NamedKey};
+
+    #[test]
+    fn modifiers_empty() {
+        assert_eq!(into_modifiers(Mod::NOMOD), Modifiers::empty());
+    }
+
+    #[test]
+    fn modifiers_single() {
+        assert_eq!(into_modifiers(Mod::LCTRLMOD), Modifiers::CONTROL);
+        assert_eq!(into_modifiers(Mod::LSHIFTMOD), Modifiers::SHIFT);
+        assert_eq!(into_modifiers(Mod::LALTMOD), Modifiers::ALT);
+        assert_eq!(into_modifiers(Mod::LGUIMOD), Modifiers::META);
+    }
+
+    #[test]
+    fn modifiers_left_and_right_are_equivalent() {
+        assert_eq!(into_modifiers(Mod::LCTRLMOD), into_modifiers(Mod::RCTRLMOD));
+        assert_eq!(
+            into_modifiers(Mod::LSHIFTMOD),
+            into_modifiers(Mod::RSHIFTMOD)
+        );
+        assert_eq!(into_modifiers(Mod::LALTMOD), into_modifiers(Mod::RALTMOD));
+        assert_eq!(into_modifiers(Mod::LGUIMOD), into_modifiers(Mod::RGUIMOD));
+    }
+
+    #[test]
+    fn modifiers_combined() {
+        assert_eq!(
+            into_modifiers(Mod::LCTRLMOD | Mod::RSHIFTMOD),
+            Modifiers::CONTROL | Modifiers::SHIFT
+        );
+    }
+
+    #[test]
+    fn code_letter_digit_and_named() {
+        assert_eq!(into_code(Scancode::A), Code::KeyA);
+        assert_eq!(into_code(Scancode::Num1), Code::Digit1);
+        assert_eq!(into_code(Scancode::Return), Code::Enter);
+        assert_eq!(into_code(Scancode::Left), Code::ArrowLeft);
+    }
+
+    #[test]
+    fn code_numpad_and_modifier() {
+        assert_eq!(into_code(Scancode::Kp0), Code::Numpad0);
+        assert_eq!(into_code(Scancode::KpEnter), Code::NumpadEnter);
+        assert_eq!(into_code(Scancode::LCtrl), Code::ControlLeft);
+        assert_eq!(into_code(Scancode::RGui), Code::MetaRight);
+    }
+
+    #[test]
+    fn code_unmapped_is_unidentified() {
+        assert_eq!(into_code(Scancode::Mute), Code::Unidentified);
+    }
+
+    #[test]
+    fn key_character_is_bare_lowercase() {
+        assert_eq!(into_key(Keycode::A), Key::Character("a".into()));
+        assert_eq!(into_key(Keycode::Num1), Key::Character("1".into()));
+        assert_eq!(into_key(Keycode::Space), Key::Character(" ".into()));
+        assert_eq!(into_key(Keycode::Minus), Key::Character("-".into()));
+    }
+
+    #[test]
+    fn key_named() {
+        assert_eq!(into_key(Keycode::Return), Key::Named(NamedKey::Enter));
+        assert_eq!(into_key(Keycode::Up), Key::Named(NamedKey::ArrowUp));
+        assert_eq!(into_key(Keycode::F1), Key::Named(NamedKey::F1));
+    }
+
+    #[test]
+    fn key_numpad_emits_characters() {
+        assert_eq!(into_key(Keycode::Kp0), Key::Character("0".into()));
+        assert_eq!(into_key(Keycode::KpEnter), Key::Named(NamedKey::Enter));
+    }
+
+    #[test]
+    fn key_left_right_modifiers_collapse() {
+        assert_eq!(into_key(Keycode::LCtrl), Key::Named(NamedKey::Control));
+        assert_eq!(into_key(Keycode::RCtrl), Key::Named(NamedKey::Control));
+    }
+
+    #[test]
+    fn key_unmapped_is_unidentified() {
+        assert_eq!(into_key(Keycode::Mute), Key::Named(NamedKey::Unidentified));
     }
 }
